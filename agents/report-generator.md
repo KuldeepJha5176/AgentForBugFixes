@@ -107,6 +107,96 @@ Create the folder if it does not exist before writing.
 
 ---
 
+## Impact Analysis
+
+> **Populated by `impact-analyzer` (Step 12c) — do not recompute here.**
+> Read `impact_analysis` from `.bug-fix-state.json` and render each section below verbatim.
+> If `impact_analysis` is absent, write `> Impact analysis not available — impact-analyzer did not run.` and continue.
+
+### 1. Severity Classification
+
+| Dimension | Rating | Justification |
+|-----------|--------|---------------|
+| **Severity** | `{impact_analysis.severity.level}` | `{impact_analysis.severity.justification}` |
+| **Business Impact** | `{impact_analysis.severity.business_impact}` | — |
+| **Technical Impact** | `{impact_analysis.severity.technical_impact}` | — |
+| **User Impact** | `{impact_analysis.severity.user_impact}` | — |
+
+### 2. Impact Metrics
+
+| Metric | Value | Detail |
+|--------|-------|--------|
+| **MTTR** | `{impact_analysis.metrics.mttr}` | `{impact_analysis.metrics.mttr_detail}` |
+| **MTTD** | `{impact_analysis.metrics.mttd}` | `{impact_analysis.metrics.mttd_detail}` |
+| **Compliance Error Rate** | `{impact_analysis.metrics.compliance_error_rate}` | `{impact_analysis.metrics.compliance_error_rate_detail}` |
+
+**Customer Impact:**
+
+| Dimension | Assessment |
+|-----------|-----------|
+| **Users impacted** | `{impact_analysis.customer_impact.users_impacted}` |
+| **Revenue / compliance risk** | `{impact_analysis.customer_impact.revenue_compliance_risk}` |
+| **SLA violation** | `{impact_analysis.customer_impact.sla_details}` |
+| **Downtime** | `{impact_analysis.customer_impact.downtime}` |
+| **Data integrity** | `{impact_analysis.customer_impact.data_integrity}` |
+
+### 3. Root Cause Analysis (5-Whys)
+
+| Why # | Question | Answer |
+|-------|---------|--------|
+{for each row in impact_analysis.five_whys: | {why} | {question} | {answer} |}
+
+### 4. Monitoring Recommendations
+
+| Area | Tool | What to Monitor |
+|------|------|----------------|
+{for each row in impact_analysis.monitoring_recommendations: | {area} | {tool} | {what} |}
+
+### 5. Blast Radius
+
+```
+{impact_analysis.blast_radius.dependency_tree}
+```
+
+**Downstream systems affected (before fix):** {impact_analysis.blast_radius.downstream_affected as bullet list}
+
+**After fix:** {impact_analysis.blast_radius.after_fix} — Breaking change: {impact_analysis.blast_radius.breaking_change}
+
+### 6. SRE Indicators
+
+| Indicator | This Bug |
+|-----------|---------|
+| **SLI** | `{impact_analysis.sre.sli}` |
+| **SLO** | `{impact_analysis.sre.slo}` |
+| **SLA** | `{impact_analysis.sre.sla}` |
+
+### 7. Risk Score
+
+| Factor | Pre-fix | Post-fix |
+|--------|---------|---------|
+| **Score** | `{impact_analysis.risk.pre_fix_score}/25 ({impact_analysis.risk.pre_fix_label})` | `{impact_analysis.risk.post_fix_score}/25 ({impact_analysis.risk.post_fix_label})` |
+| **Residual risk** | — | `{impact_analysis.risk.post_fix_residual}` |
+
+### 8. Incident Workflow
+
+```
+{impact_analysis.incident_workflow joined by "\n  ↓\n"}
+```
+
+### 9. Bug Impact Summary (Before Fix)
+
+| Problem | Effect |
+|---------|--------|
+{for each row in impact_analysis.bug_impact_summary: | {problem} | {effect} |}
+
+### 10. Fix Impact Summary (After Fix)
+
+| What Changed | Effect |
+|-------------|--------|
+{for each row in impact_analysis.fix_impact_summary: | {file} — {change} | {effect} |}
+
+---
+
 ## Files Changed
 
 | File | Change Type | Description |
@@ -132,11 +222,14 @@ Create the folder if it does not exist before writing.
 ```
 
 ## Process
-1. Read `.bug-fix-state.json`
-2. Fill every `{placeholder}` with actual values from state
-3. For missing optional fields (e.g. `reproduction_evidence` not set), write `N/A`
-4. Create `bug-fix-report/` directory at repo root if it does not exist
-5. Write the completed report to `bug-fix-report/{ticket_id}.md`
+1. Read `.bug-fix-state.json` — all fields.
+2. Fill every `{placeholder}` with actual values from state. For missing optional fields write `N/A`.
+3. **Impact Analysis section (mandatory — always include, never omit):**
+   - Read `impact_analysis` from state — this is written by `impact-analyzer` (Step 12c).
+   - Do **not** recompute or derive any impact values yourself. Render the sections directly from the `impact_analysis` object.
+   - If `impact_analysis` is absent (impact-analyzer did not run), write a single note: `> Impact analysis not available — impact-analyzer did not run.`
+4. Create `bug-fix-report/` directory at repo root if it does not exist.
+5. Write the completed report to `bug-fix-report/{ticket_id}.md`.
 6. Update `.bug-fix-state.json`:
    ```json
    {
@@ -144,4 +237,4 @@ Create the folder if it does not exist before writing.
      "current_step": 13
    }
    ```
-6. Return the report file path to the orchestrator
+7. Return the report file path to the orchestrator.

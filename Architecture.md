@@ -208,7 +208,7 @@ Detect remote automatically:
 
 ---
 
-### Step 12a · Update Jira *(parallel with 12b)*
+### Step 12a · Update Jira *(parallel with 12b, 12c)*
 > **Agent:** `jira-updater`
 
 - Post comment with PR / MR link
@@ -216,16 +216,49 @@ Detect remote automatically:
 - Transition status → **In Review**
 - Apply label: `bug-fixer-agent`
 
-### Step 12b · Notify *(parallel with 12a)*
+### Step 12b · Notify *(parallel with 12a, 12c)*
 > **Agent:** `slack-notifier`
 
 - Post to Slack / Teams: "PROJ-456 fix ready for review → {url}"
 
+### Step 12c · Impact Analysis *(parallel with 12a, 12b)*
+> **Agent:** `impact-analyzer`
+> **File:** [`agents/impact-analyzer.md`](./agents/impact-analyzer.md)
+
+A **dedicated independent agent** that runs a structured, industry-standard impact assessment entirely from data already in `.bug-fix-state.json`. No app startup, no HTTP calls, no test runs — read-only analysis.
+
+Writes a single `impact_analysis` object to state. `report-generator` (Step 13) reads this object verbatim — it does not recompute any section.
+
+**10 output sections written to `impact_analysis` in state:**
+
+| # | Section | Key inputs | Key outputs |
+|---|---------|-----------|------------|
+| 1 | Severity classification | `priority`, `actual_result`, `expected_behavior` | P0–P3 level; business/technical/user impact rating |
+| 2 | MTTR / MTTD + error rate | `created_date`, `commit_sha`, `introduced_by_commit` | Time-to-resolve, time-to-detect, compliance error rate |
+| 3 | Customer impact | `root_cause`, `reproduction_steps`, `acceptance_criteria` | Users affected, SLA status, downtime, data integrity |
+| 4 | 5-Whys table | `investigation_notes` (fallback: `root_cause`) | Structured 5-row Why table |
+| 5 | Monitoring recommendations | `files_changed`, fix type | Log patterns, Sentry alerts, APM traces, Prometheus counters |
+| 6 | Blast radius | `files_changed`, `reproduction_steps` | Dependency tree, downstream consumers, breaking-change flag |
+| 7 | SRE indicators | `acceptance_criteria` | SLI, SLO, SLA — met/unmet before and after fix |
+| 8 | Risk score | `priority`, reproduction reliability, data risk | Pre-fix and post-fix score (1–25), label (High/Medium/Low) |
+| 9 | Incident workflow | All timeline fields | Trigger → detection → fix → postmortem trace |
+| 10 | Bug & fix impact summaries | `actual_result`, `files_changed` | Before/after tables, one row per finding and per file |
+
+**Why independent from `report-generator`?**
+- Either agent can be improved or replaced without touching the other
+- `impact_analysis` in state is reusable by other consumers (e.g. `jira-updater` can cite the risk score)
+- `report-generator` stays focused on formatting, not analysis
+
 ---
 
-### Step 13 · Summary
+### Step 13 · Generate Report
+> **Agent:** `report-generator`
+> **File:** [`agents/report-generator.md`](./agents/report-generator.md)
+> **Precondition:** `impact_analysis` written to state by Step 12c
 
-Print final report:
+Generates `bug-fix-report/{TICKET-ID}.md` at the repo root. Reads all pipeline state and embeds the `impact_analysis` block produced by `impact-analyzer` verbatim — it does not derive or recompute any section.
+
+**Report contents:**
 
 | Field | Value |
 |---|---|
@@ -235,6 +268,7 @@ Print final report:
 | Jira URL | `https://yourorg.atlassian.net/browse/PROJ-456` |
 | Files changed | list of modified files |
 | Tests added | test file names |
+| Impact Analysis | 10-section block from `impact_analysis` in state |
 | Next steps | reviewer actions |
 
 ---
@@ -383,23 +417,34 @@ Print final report:
 ║      │      github.* → agent: pr-creator  (gh CLI)               ║
 ║      │      gitlab.* → agent: gitlab-mr   (Python + API)         ║
 ║      │                                                           ║
-║      ├─────────────────────────────────────────┐                ║
-║      │                                         │                ║
-║      ▼                                         ▼                ║
-║  Step 12a ── Update Jira               Step 12b ── Notify        ║
-║              agent: jira-updater                agent: slack-    ║
-║              Comment PR link                    notifier         ║
-║              Add remote link                    Post to          ║
-║              Transition status                  Slack/Teams:     ║
-║              Label: bug-fixer-agent             "PROJ-456 fix    ║
-║                                                  ready → {url}"  ║
-║      │                                          │                ║
-║      └──────────────┬────────────────────────────┘              ║
-║                     │                                            ║
-║                     ▼                                            ║
-║             Step 13 ── Summary                                   ║
+║      ├──────────────────────────┬──────────────────────────┐    ║
+║      │                          │                          │    ║
+║      ▼                          ▼                          ▼    ║
+║  Step 12a ── Update Jira  Step 12b ── Notify      Step 12c ──   ║
+║    agent: jira-updater      agent: slack-notifier  Impact        ║
+║    Comment PR link          Post to Slack/Teams:   Analysis      ║
+║    Add remote link          "PROJ-456 fix ready    agent:        ║
+║    Transition status         → {url}"              impact-       ║
+║    Label: bug-fixer-agent                          analyzer      ║
+║                                                    Severity,     ║
+║                                                    MTTR/MTTD,   ║
+║                                                    5-Whys,       ║
+║                                                    blast radius, ║
+║                                                    risk score    ║
+║                                                    → writes      ║
+║                                                    impact_       ║
+║                                                    analysis      ║
+║                                                    to state      ║
+║      │                          │                          │    ║
+║      └──────────────────────────┴──────────────────────────┘    ║
+║                                 │                                ║
+║                                 ▼                                ║
+║             Step 13 ── Generate Report                           ║
+║                        agent: report-generator                   ║
+║                        Reads impact_analysis from state          ║
+║                        Writes bug-fix-report/{TICKET}.md         ║
 ║                        branch · SHA · PR URL · Jira URL          ║
-║                        files changed · tests added · next steps  ║
+║                        files changed · tests · next steps        ║
 ╚══════════════════════════════════════════════════════════════════╝
       │
       ▼

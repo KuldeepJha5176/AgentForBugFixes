@@ -16,18 +16,19 @@ See [Architecture.md](./Architecture.md) for the full annotated flow diagram.
 | 2a | Reproduce bug 🔴 BLOCKING | `bug-reproducer` | 🟢 Understand |
 | 2b | Static analysis *(parallel with 2a)* | `static-analyzer` | 🟢 Understand |
 | 3 | Correlate & investigate root cause | `bug-investigator` | 🟢 Understand |
-| 4 | Plan fix | *(orchestrator)* | 🟢 Understand |
+| 4 | Plan fix | `fix-planner` | 🟢 Understand |
 | 5 | Create branch | `git-brancher` | 🟡 Fix |
 | 6a | Apply fix | `code-fixer` | 🟡 Fix |
 | 6b | Draft tests *(parallel with 6a)* | `test-drafter` | 🟡 Fix |
-| 7 | Wire tests to fix | — | 🟡 Fix |
+| 7 | Wire tests to fix | `test-writer` | 🟡 Fix |
 | 8 | Validate | `fix-validator` | 🟡 Fix |
 | 9 | Commit | `git-committer` | 🚀 Ship |
-| 10 | Push branch | — | 🚀 Ship |
+| 10 | Push branch | `branch-pusher` | 🚀 Ship |
 | 11 | Open PR / MR | `pr-creator` / `gitlab-mr` | 🚀 Ship |
 | 12a | Update Jira | `jira-updater` | 🚀 Ship |
 | 12b | Notify Slack / Teams *(parallel with 12a)* | `slack-notifier` | 🚀 Ship |
-| 13 | Print summary | — | 🚀 Ship |
+| 12c | Run impact analysis *(parallel with 12a/12b)* | `impact-analyzer` | 🚀 Ship |
+| 13 | Generate report *(consumes 12c output)* | `report-generator` | 🚀 Ship |
 
 ## Agent Inventory
 
@@ -39,17 +40,48 @@ See [Architecture.md](./Architecture.md) for the full annotated flow diagram.
 | `bug-reproducer` | 2a | Reproduces the bug at runtime — hard blocking gate |
 | `static-analyzer` | 2b | Code search + git blame, runs in parallel with reproduction |
 | `bug-investigator` | 3 | Merges runtime evidence + static analysis into root cause |
+| `fix-planner` | 4 | Plans minimal fix, assesses risk, refines files_to_change |
 | `git-brancher` | 5 | Creates a clean `bugfix/` branch from `main` |
 | `code-fixer` | 6a | Applies the minimal targeted fix |
 | `test-drafter` | 6b | Drafts test skeleton in parallel with the fix |
+| `test-writer` | 7 | Fills assertion bodies, covers bug scenario and acceptance criteria |
 | `fix-validator` | 8 | Runs tests and gates the fix (max 3 retries) |
 | `git-committer` | 9 | Stages, scans for secrets, and commits |
+| `branch-pusher` | 10 | Pushes the bugfix branch to remote origin |
 | `pr-creator` | 11 | Opens a GitHub Pull Request via `gh` CLI |
 | `gitlab-mr` | 11 | Opens a GitLab Merge Request via Python + API |
 | `jira-updater` | 12a | Comments PR link and transitions the Jira ticket |
 | `slack-notifier` | 12b | Posts fix-ready notification to Slack / Teams |
+| `impact-analyzer` | 12c | Runs structured impact analysis; writes `impact_analysis` to state |
+| `report-generator` | 13 | Reads `impact_analysis` from state and generates full markdown report |
 
 The `Bug-fixer-agent` file is the master orchestrator — invoke it with a Jira ticket ID or URL to run the full pipeline.
+
+### Impact Analysis
+
+`impact-analyzer` is a **dedicated independent agent** defined in [`agents/impact-analyzer.md`](./agents/impact-analyzer.md). It runs in parallel with `jira-updater` (12a) and `slack-notifier` (12b) — after the PR exists but before the report is written.
+
+It reads all evidence already in `.bug-fix-state.json` and writes a single structured `impact_analysis` object back to state. `report-generator` (Step 13) reads that object verbatim and embeds it into the markdown report — **it does not recompute anything**.
+
+**10 sections written to `impact_analysis` in state:**
+
+| # | Section | What it computes |
+|---|---------|-----------------|
+| 1 | Severity classification | P0/P1/P2/P3 from `priority`; business, technical, user impact rating |
+| 2 | Impact metrics | MTTR (ticket date → commit), MTTD (`introduced_by_commit` → ticket date), compliance error rate |
+| 3 | Customer impact | Users/roles affected, revenue/compliance risk, SLA violations, downtime, data integrity |
+| 4 | 5-Whys table | Structured from `investigation_notes`; falls back to recursive derivation from `root_cause` |
+| 5 | Monitoring recommendations | Specific log patterns, Sentry exception types, APM traces, Prometheus counters |
+| 6 | Blast radius | Dependency tree of affected endpoints/tables; downstream consumers; breaking-change assessment |
+| 7 | SRE indicators | SLI / SLO / SLA mapped directly from `acceptance_criteria` |
+| 8 | Risk score | Pre-fix and post-fix Risk = Probability × Impact (1–25 scale) |
+| 9 | Incident workflow | Trigger → detection → fix → postmortem lifecycle trace |
+| 10 | Bug & fix impact summaries | Before/after tables: one row per finding and one row per changed file |
+
+**Why a separate agent?** Keeping impact analysis out of `report-generator` means:
+- Either agent can be swapped or improved independently
+- `impact_analysis` is available to other consumers (e.g. `jira-updater` can reference the risk score)
+- `report-generator` stays focused on formatting, not analysis
 
 ### Safety Gates
 
