@@ -1,6 +1,6 @@
 # Bug-Fix Agent Workflow
 
-Automated 13-step pipeline for resolving Jira tickets — from ticket fetch to merged PR.
+Automated 15-step pipeline for resolving Jira tickets — from safety checks to merged PR.
 
 ---
 
@@ -11,6 +11,10 @@ USER: "Fix PROJ-456"
         │
         ▼
 ┌─────────────────────────┐
+│   🔒 STEP 0A: CTX GUARD  │  ← repo ↔ Jira project match
+├─────────────────────────┤
+│   🔍 STEP 0B: TRIAGE     │  ← type / status / assignee checks
+├─────────────────────────┤
 │   🟢 PHASE A: UNDERSTAND │
 ├─────────────────────────┤
 │   🟡 PHASE B: FIX        │
@@ -21,6 +25,58 @@ USER: "Fix PROJ-456"
         ▼
    ✅ PR / MR ready for review
 ```
+
+---
+
+## 🔒 Step 0A — Project Context Guard
+
+Prevents working on a ticket that belongs to a different repo/project.
+
+**Actions:**
+- Read local repo identity: `git remote -v` → extract org/repo slug
+- Read `.jira-project` or `jira.projectKey` from config
+- Fetch ticket metadata: extract project key prefix from the ticket ID (e.g. `PROJ` from `PROJ-456`)
+
+**Decision:**
+
+| Result | Action |
+|--------|--------|
+| repo slug ↔ Jira project key **match** | Continue |
+| repo slug ↔ Jira project key **mismatch** | 🛑 Stop — "PROJ-456 belongs to project PROJ (payments-service) but you are in repo auth-service. Switch repo or pick a ticket from THIS project." |
+
+---
+
+## 🔍 Step 0B — Triage Gate
+
+Three fast checks on ticket metadata before any expensive work begins.
+
+### Check 1 — Issue Type
+
+| Type | Action |
+|------|--------|
+| Bug | Continue |
+| Story | 🛑 Stop — "This is a Story, not a Bug" |
+| Task | 🛑 Stop — route to task-handler |
+| Epic | 🛑 Stop — too large, ask user |
+| Sub-task | Fetch parent and re-triage |
+
+### Check 2 — Status
+
+| Status | Action |
+|--------|--------|
+| Open / To Do | Continue |
+| In Progress | ⚠️ Warn — "Assigned to {name}. Proceed?" |
+| In Review | 🛑 Stop — "PR already exists" |
+| Done / Closed | 🛑 Stop — "Already resolved" |
+| Blocked | 🛑 Stop — "Blocked — reason: X" |
+
+### Check 3 — Assignee
+
+| Assignee | Action |
+|----------|--------|
+| Unassigned | Auto-assign to agent, continue |
+| Assigned to agent | Continue |
+| Assigned to other | ⚠️ Warn — "Owned by {name}. Proceed?" |
 
 ---
 
@@ -176,6 +232,34 @@ Print final report:
 "Fix PROJ-456"
       │
       ▼
+╔══════════════════════════════════════════════════════════════════╗
+║           🔒 STEP 0A: PROJECT CONTEXT GUARD                       ║
+║                                                                  ║
+║  Read local repo identity (git remote -v)                        ║
+║  Read .jira-project / jira.projectKey from config                ║
+║  Fetch ticket project key prefix                                 ║
+║                                                                  ║
+║  repo slug ↔ Jira project key → MATCH    → continue             ║
+║  repo slug ↔ Jira project key → MISMATCH → STOP 🛑               ║
+╚══════════════════════════════════════════════════════════════════╝
+      │
+      ▼  (repo matches)
+╔══════════════════════════════════════════════════════════════════╗
+║           🔍 STEP 0B: TRIAGE GATE                                 ║
+║                                                                  ║
+║  Check 1 → Issue Type                                            ║
+║    Bug → continue  |  Story/Task/Epic → STOP 🛑                  ║
+║    Sub-task → fetch parent, re-triage                            ║
+║                                                                  ║
+║  Check 2 → Status                                                ║
+║    Open/To Do → continue  |  In Review/Done → STOP 🛑            ║
+║    In Progress / other owner → WARN ⚠️                           ║
+║                                                                  ║
+║  Check 3 → Assignee                                              ║
+║    Unassigned / agent → continue  |  Other → WARN ⚠️             ║
+╚══════════════════════════════════════════════════════════════════╝
+      │
+      ▼  (Bug + Open/To Do + safe assignee)
 ╔══════════════════════════════════════╗
 ║         🟢 PHASE A: UNDERSTAND        ║
 ║                                      ║
